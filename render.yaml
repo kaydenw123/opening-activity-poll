@@ -8,6 +8,6 @@ services:
     healthCheckPath: /healthz
     envVars:
       - key: HOST_PASSWORD
-        sync: false   # Render asks you to type this when you deploy
+        generateValue: true   # Render creates a random password; copy it from the Environment tab
       - key: NODE_VERSION
         value: "22"
