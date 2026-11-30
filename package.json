@@ -1,0 +1,17 @@
+{
+  "name": "opening-activity-poll",
+  "version": "1.0.0",
+  "description": "Live class poll for the Opening Activity",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js"
+  },
+  "dependencies": {
+    "express": "^4.22.3",
+    "qrcode": "^1.5.4"
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "private": true
+}

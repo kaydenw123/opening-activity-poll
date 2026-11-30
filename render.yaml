@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: opening-activity-poll
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: HOST_PASSWORD
+        sync: false   # Render asks you to type this when you deploy
+      - key: NODE_VERSION
+        value: "22"

@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Opening Activity</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="student">
+  <header>Opening Activity</header>
+
+  <section id="s-loading"><p class="lead">Loading…</p></section>
+
+  <section id="s-pick" hidden>
+    <h1>Opening Activity</h1>
+    <p class="lead">Think of a Penn student you know by name but don’t know well. Keep that person in mind.</p>
+    <div class="stack">
+      <button class="btn" data-group="A">Group A · Left side of room</button>
+      <button class="btn" data-group="B">Group B · Right side of room</button>
+    </div>
+  </section>
+
+  <section id="s-prompt" hidden>
+    <p class="lead" id="prompt-text"></p>
+    <div class="timer"><div class="bar"><i id="timer-bar"></i></div><span id="timer-num">0:30</span></div>
+    <button class="btn" id="continue">Continue</button>
+  </section>
+
+  <section id="s-question" hidden>
+    <p class="lead">If you lent the Penn student you picked at the start $40, how likely do you think they would be to pay you back?</p>
+    <div class="scale" id="scale" role="group" aria-label="Likelihood from 1 to 7"></div>
+    <div class="scale-ends"><span>1 · Not at all likely</span><span>7 · Very likely</span></div>
+    <button class="btn" id="submit" disabled>Submit</button>
+    <p class="note" id="submit-note" hidden></p>
+  </section>
+
+  <section id="s-thanks" hidden>
+    <p class="big-msg">Thanks! Your response has been recorded.</p>
+  </section>
+
+  <section id="s-msg" hidden>
+    <p class="big-msg" id="msg-text"></p>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const screens = ['s-loading', 's-pick', 's-prompt', 's-question', 's-thanks', 's-msg'];
+  const show = (id) => screens.forEach((s) => ($(s).hidden = s !== id));
+  const message = (t) => { $('msg-text').textContent = t; show('s-msg'); };
+
+  const m = location.pathname.match(/^\/j\/([A-Za-z0-9]{3,8})\/?$/);
+  const code = m ? m[1].toUpperCase() : null;
+  const KEY = 'opening-activity:' + code;
+  let state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+
+  let timerHandle = null;
+
+  async function init() {
+    if (!code) return message('No poll is open right now.');
+    let info;
+    try {
+      const r = await fetch('/api/poll/' + code, { credentials: 'same-origin' });
+      if (r.status === 404) return message('This poll isn’t available.');
+      info = await r.json();
+    } catch (e) { return message('Couldn’t connect. Check your connection and refresh.'); }
+
+    if (info.submitted) return show('s-thanks');
+    if (!info.open) return message('Voting is closed.');
+
+    if (state.group && state.stage === 'question') return showQuestion();
+    if (state.group) return showPrompt();
+    show('s-pick');
+  }
+
+  document.querySelectorAll('[data-group]').forEach((b) => b.addEventListener('click', () => {
+    state = { group: b.dataset.group, stage: 'prompt', promptStart: Date.now() };
+    save();
+    showPrompt();
+  }));
+
+  async function showPrompt() {
+    show('s-prompt');
+    $('prompt-text').textContent = '';
+    try {
+      const r = await fetch('/api/prompt/' + state.group);
+      $('prompt-text').textContent = (await r.json()).prompt;
+    } catch (e) { $('prompt-text').textContent = 'Couldn’t load the prompt. Refresh to try again.'; }
+    const start = state.promptStart || Date.now();
+    const tick = () => {
+      const left = Math.max(0, 30 - Math.floor((Date.now() - start) / 1000));
+      $('timer-num').textContent = '0:' + String(left).padStart(2, '0');
+      $('timer-bar').style.transform = `scaleX(${left / 30})`;
+      if (left === 0) clearInterval(timerHandle);
+    };
+    clearInterval(timerHandle);
+    tick();
+    timerHandle = setInterval(tick, 250);
+  }
+
+  $('continue').addEventListener('click', () => {
+    clearInterval(timerHandle);
+    state.stage = 'question';
+    save();
+    showQuestion();
+  });
+
+  let selected = null;
+  let sending = false;
+  const scale = $('scale');
+  for (let i = 1; i <= 7; i++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = i;
+    b.setAttribute('aria-pressed', 'false');
+    b.addEventListener('click', () => {
+      if (sending) return;
+      selected = i;
+      scale.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      $('submit').disabled = false;
+    });
+    scale.appendChild(b);
+  }
+
+  function showQuestion() { show('s-question'); }
+
+  $('submit').addEventListener('click', async () => {
+    if (sending || !selected) return;
+    sending = true;
+    $('submit').disabled = true;
+    $('submit-note').hidden = true;
+    try {
+      const r = await fetch('/api/poll/' + code + '/vote', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group: state.group, rating: selected }),
+      });
+      if (r.ok) { state.stage = 'done'; save(); return show('s-thanks'); }
+      if (r.status === 409) return message('Voting has closed. Your response wasn’t recorded.');
+      throw new Error('HTTP ' + r.status);
+    } catch (e) {
+      sending = false;
+      $('submit').disabled = false;
+      $('submit-note').textContent = 'Couldn’t send. Tap Submit again.';
+      $('submit-note').hidden = false;
+    }
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>

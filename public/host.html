@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opening Activity · Presenter</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="host">
+  <div class="top"><b>Opening Activity</b><span id="label"></span></div>
+  <div class="err" id="err" hidden></div>
+
+  <section class="start" id="v-start" hidden>
+    <h1>Opening Activity</h1>
+    <input id="new-label" placeholder="Label, e.g. Rehearsal or Class" maxlength="40">
+    <button class="btn" id="start">Open a new poll</button>
+  </section>
+
+  <section class="voting" id="v-voting" hidden>
+    <div class="qr" id="qr" aria-label="QR code to join"></div>
+    <div class="join">
+      <h2>Scan to join</h2>
+      <div class="url" id="url"></div>
+      <div class="seats">
+        <div class="seat"><div class="g">Group A</div><div class="side">Left side of room</div><div class="count"><span id="cA">0</span><small id="lA">responses</small></div></div>
+        <div class="seat"><div class="g">Group B</div><div class="side">Right side of room</div><div class="count"><span id="cB">0</span><small id="lB">responses</small></div></div>
+      </div>
+      <button class="btn close-btn" id="close">Close voting &amp; reveal results</button>
+    </div>
+  </section>
+
+  <section class="results" id="v-results" hidden></section>
+
+  <div class="foot" id="foot" hidden>
+    <input id="next-label" placeholder="Label for next poll" maxlength="40">
+    <button class="link-btn" id="restart">Open a new poll</button>
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let current = null;   // poll code currently rendered
+  let timer = null;
+
+  function view(name) {
+    ['v-start', 'v-voting', 'v-results'].forEach((v) => ($(v).hidden = v !== name));
+    $('foot').hidden = name !== 'v-results';
+  }
+  function error(msg) { $('err').textContent = msg || ''; $('err').hidden = !msg; }
+
+  async function api(path, opts) {
+    const r = await fetch(path, { credentials: 'same-origin', ...opts });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+
+  function card(title, g) {
+    const el = document.createElement('div');
+    el.className = 'res';
+    const h = document.createElement('h2'); h.textContent = title; el.appendChild(h);
+    const mean = document.createElement('div');
+    if (!g.n) {
+      mean.className = 'mean none'; mean.textContent = 'No responses yet.'; el.appendChild(mean);
+    } else {
+      mean.className = 'mean'; mean.textContent = g.mean.toFixed(1); el.appendChild(mean);
+      const n = document.createElement('div'); n.className = 'n';
+      n.textContent = g.n + (g.n === 1 ? ' response' : ' responses'); el.appendChild(n);
+    }
+    // Same 1–7 scale on both cards
+    const pct = (v) => ((v - 1) / 6) * 100 + '%';
+    const t = document.createElement('div'); t.className = 'track';
+    let ticks = '';
+    for (let i = 1; i <= 7; i++) ticks += `<span style="position:absolute;left:${pct(i)};transform:translateX(-50%)">${i}</span>`;
+    t.innerHTML = `<div class="line">${g.n ? `<div class="dot" style="left:${pct(g.mean)}"></div>` : ''}</div>
+      <div class="ticks" style="position:relative;height:1.4em;margin:14px 14px 0;display:block">${ticks}</div>
+      <div class="ends"><span>Not at all likely</span><span>Very likely</span></div>`;
+    el.appendChild(t);
+    return el;
+  }
+
+  function render(s) {
+    if (!s.poll) { current = null; $('label').textContent = ''; return view('v-start'); }
+    $('label').textContent = (s.poll.label ? s.poll.label + ' · ' : '') + 'Poll ' + s.poll.code;
+    if (s.poll.open) {
+      if (current !== s.poll.code) {
+        $('qr').innerHTML = s.qrSvg;
+        $('url').textContent = s.joinUrl.replace(/^https?:\/\//, '');
+        current = s.poll.code;
+      }
+      $('cA').textContent = s.counts.A;
+      $('cB').textContent = s.counts.B;
+      $('lA').textContent = s.counts.A === 1 ? 'response' : 'responses';
+      $('lB').textContent = s.counts.B === 1 ? 'response' : 'responses';
+      error(s.unreachable ? 'This QR points to localhost, which phones can’t reach. Set PUBLIC_BASE_URL (see README).' : '');
+      return view('v-voting');
+    }
+    current = s.poll.code;
+    error('');
+    const box = $('v-results');
+    box.replaceChildren(card('Group A · Anger', s.results.A), card('Group B · Gratitude', s.results.B));
+    view('v-results');
+  }
+
+  async function refresh() {
+    clearTimeout(timer);
+    try {
+      const s = await api('/api/host/state');
+      render(s);
+      if (s.poll && s.poll.open) timer = setTimeout(refresh, 1500);
+    } catch (e) {
+      error('Connection problem — retrying…');
+      timer = setTimeout(refresh, 2000);
+    }
+  }
+
+  async function openPoll(label) {
+    await api('/api/host/polls', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label }) });
+    current = null;
+    refresh();
+  }
+
+  $('start').addEventListener('click', () => openPoll($('new-label').value));
+  $('restart').addEventListener('click', () => { openPoll($('next-label').value); $('next-label').value = ''; });
+  $('close').addEventListener('click', async () => {
+    $('close').disabled = true;
+    try { await api('/api/host/polls/' + current + '/close', { method: 'POST' }); }
+    finally { $('close').disabled = false; refresh(); }
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>
